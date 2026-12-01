@@ -1,0 +1,293 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --luma-bg: #0f0d0b;
+    --luma-surface: #171310;
+    --luma-card: #1d1713;
+    --luma-plinth: #251e18;
+    --luma-ink: #f3ece1;
+    --luma-muted: #b8aa99;
+    --luma-brass: #d4a373;
+    --luma-copper: #c87941;
+    --luma-gold: #e6be7a;
+    --luma-sage: #63b995;
+  }
+
+  html {
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+      sans-serif;
+    scroll-behavior: smooth;
+    color: var(--luma-ink);
+    background-color: var(--luma-bg);
+    color-scheme: dark;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Bricolage Grotesque', 'IBM Plex Sans', sans-serif;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+}
+
+.font-editorial {
+  font-family: 'Newsreader', Georgia, serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.editorial-dropcap::first-letter {
+  float: left;
+  font-family: 'Newsreader', Georgia, serif;
+  font-size: 2.55rem;
+  line-height: 0.82;
+  font-weight: 500;
+  padding-right: 0.45rem;
+  padding-top: 0.1rem;
+  color: #e6be7a;
+}
+
+.vintage-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+:where(a:any-link, button, input, select, textarea):focus-visible {
+  outline: 2px solid #e6be7a;
+  outline-offset: 2px;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(8, 6, 5, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+/* ================================================================
+   Dramatic 3D Looping Vintage Motion Keyframes (GPU-composited)
+   ================================================================ */
+@keyframes luma-portal-drift {
+  0% {
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.12) translate3d(-1.4%, -1%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes luma-orbit-cw {
+  from {
+    transform: rotateX(64deg) rotateY(-18deg) rotateZ(0deg);
+  }
+  to {
+    transform: rotateX(64deg) rotateY(-18deg) rotateZ(360deg);
+  }
+}
+
+@keyframes luma-orbit-ccw {
+  from {
+    transform: rotateX(70deg) rotateY(22deg) rotateZ(360deg);
+  }
+  to {
+    transform: rotateX(70deg) rotateY(22deg) rotateZ(0deg);
+  }
+}
+
+@keyframes luma-orbit-tilted {
+  0% {
+    transform: rotateX(52deg) rotateY(32deg) rotateZ(0deg) scale(1);
+  }
+  50% {
+    transform: rotateX(64deg) rotateY(-24deg) rotateZ(180deg) scale(1.08);
+  }
+  100% {
+    transform: rotateX(52deg) rotateY(32deg) rotateZ(360deg) scale(1);
+  }
+}
+
+@keyframes luma-orbit-vertical {
+  0% {
+    transform: rotateY(72deg) rotateX(18deg) rotateZ(0deg);
+  }
+  100% {
+    transform: rotateY(72deg) rotateX(18deg) rotateZ(360deg);
+  }
+}
+
+@keyframes luma-float-orb {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(38px, -34px, 0) scale(1.16);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes luma-mote-rise {
+  0% {
+    transform: translate3d(0, 40px, 0) scale(0.8);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate3d(18px, -45px, 60px) scale(1.25);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(0, 40px, 0) scale(0.8);
+    opacity: 0.25;
+  }
+}
+
+@keyframes luma-grid-glide {
+  0% {
+    transform: rotateX(72deg) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: rotateX(72deg) translate3d(0, 72px, 0);
+  }
+}
+
+@keyframes luma-ceiling-glide {
+  0% {
+    transform: rotateX(-72deg) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: rotateX(-72deg) translate3d(0, -72px, 0);
+  }
+}
+
+@keyframes luma-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes luma-filament-pulse {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.24);
+  }
+}
+
+@keyframes luma-eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.luma-portal-drift {
+  transform: scale(1.04);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .luma-portal-drift[data-paused='false'] {
+    animation: luma-portal-drift 15s ease-in-out infinite;
+  }
+
+  .luma-orbit-cw[data-paused='false'] {
+    animation: luma-orbit-cw 18s linear infinite;
+  }
+
+  .luma-orbit-ccw[data-paused='false'] {
+    animation: luma-orbit-ccw 24s linear infinite;
+  }
+
+  .luma-orbit-tilted[data-paused='false'] {
+    animation: luma-orbit-tilted 26s ease-in-out infinite;
+  }
+
+  .luma-orbit-vertical[data-paused='false'] {
+    animation: luma-orbit-vertical 20s linear infinite;
+  }
+
+  .luma-float-orb[data-paused='false'] {
+    animation: luma-float-orb 11s ease-in-out infinite;
+  }
+
+  .luma-mote-rise[data-paused='false'] {
+    animation: luma-mote-rise 9s ease-in-out infinite;
+  }
+
+  .luma-grid-glide[data-paused='false'] {
+    animation: luma-grid-glide 3.6s linear infinite;
+  }
+
+  .luma-ceiling-glide[data-paused='false'] {
+    animation: luma-ceiling-glide 4.4s linear infinite;
+  }
+
+  .luma-marquee-track[data-paused='false'] {
+    animation: luma-marquee 28s linear infinite;
+  }
+
+  .luma-filament-dot {
+    animation: luma-filament-pulse 2.2s ease-in-out infinite;
+  }
+
+  .luma-eq-bar {
+    animation: luma-eq-bar 0.85s ease-in-out infinite;
+  }
+}
+
+/* Native CSS Scroll-Driven Parallax for staggered catalog columns */
+@supports ((animation-timeline: view()) and (animation-range: entry)) {
+  @media (min-width: 1024px) and (prefers-reduced-motion: no-preference) {
+    @keyframes luma-col-parallax {
+      from {
+        transform: translate3d(0, 34px, 0);
+      }
+      to {
+        transform: translate3d(0, -24px, 0);
+      }
+    }
+
+    .luma-scroll-parallax-offset {
+      animation: luma-col-parallax linear both;
+      animation-timeline: view();
+      animation-range: entry 0% exit 100%;
+    }
+  }
+}
