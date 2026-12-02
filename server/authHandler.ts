@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 
 type UserRole = 'buyer' | 'seller' | 'admin';
@@ -59,6 +60,9 @@ function verifyPassword(password: string, salt: string, expectedHex: string): bo
 }
 
 function getStorePath(): string {
+  if (process.env.VERCEL === '1') {
+    return path.join(os.tmpdir(), '.luma-auth-store.json');
+  }
   return path.resolve(process.cwd(), '.luma-auth-store.json');
 }
 
@@ -176,6 +180,21 @@ function sendJson(
 }
 
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const preParsed = (req as IncomingMessage & { body?: unknown }).body;
+  if (typeof preParsed === 'object' && preParsed !== null && !Array.isArray(preParsed)) {
+    return Promise.resolve(preParsed as Record<string, unknown>);
+  }
+  if (typeof preParsed === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(preParsed);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        return Promise.resolve(parsed as Record<string, unknown>);
+      }
+    } catch {
+      return Promise.reject(new Error('INVALID_JSON'));
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
