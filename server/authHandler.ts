@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { supabase } from './supabase.js';
 
 type UserRole = 'buyer' | 'seller' | 'admin';
 type AccountStatus = 'active' | 'pending_admin_approval' | 'rejected';
@@ -22,48 +22,25 @@ interface StoredAccount {
   createdAt: string;
 }
 
-interface SessionRecord {
-  userId: string;
-  expiresAt: number;
-}
-
-interface PersistedAuthDb {
-  accounts: StoredAccount[];
-}
-
 const SESSION_COOKIE_NAME = 'luma_sid';
-const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 16 * 1024;
 const RATE_WINDOW_MS = 5 * 60 * 1000;
 const RATE_MAX_ATTEMPTS = 20;
-
-const sessions = new Map<string, SessionRecord>();
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
-function hashPassword(password: string, salt = crypto.randomBytes(16).toString('hex')): {
-  salt: string;
-  hash: string;
-} {
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return { salt, hash: derived };
+function hashPassword(password: string, salt = crypto.randomBytes(16).toString('hex')) {
+  return { salt, hash: crypto.scryptSync(password, salt, 64).toString('hex') };
 }
 
 function verifyPassword(password: string, salt: string, expectedHex: string): boolean {
   try {
     const derived = crypto.scryptSync(password, salt, 64);
     const expected = Buffer.from(expectedHex, 'hex');
-    if (derived.length !== expected.length) return false;
-    return crypto.timingSafeEqual(derived, expected);
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
   } catch {
     return false;
   }
-}
-
-function getStorePath(): string {
-  if (process.env.VERCEL === '1') {
-    return path.join(os.tmpdir(), '.luma-auth-store.json');
-  }
-  return path.resolve(process.cwd(), '.luma-auth-store.json');
 }
 
 function loadEnvLocalOverrides(): Record<string, string> {
@@ -71,84 +48,151 @@ function loadEnvLocalOverrides(): Record<string, string> {
   const envPath = path.resolve(process.cwd(), '.env.local');
   if (!fs.existsSync(envPath)) return result;
   try {
-    const content = fs.readFileSync(envPath, 'utf8');
-    for (const rawLine of content.split(/\r?\n/)) {
+    for (const rawLine of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
       const line = rawLine.trim();
       if (!line || line.startsWith('#')) continue;
       const eq = line.indexOf('=');
       if (eq <= 0) continue;
       const key = line.slice(0, eq).trim();
-      let val = line.slice(eq + 1).trim();
-      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-        val = val.slice(1, -1);
+      let value = line.slice(eq + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
       }
-      result[key] = val;
+      result[key] = value;
     }
   } catch {
-    // Ignore unreadable .env.local
+    // Environment-file loading is best-effort; production uses Vercel environment variables.
   }
   return result;
 }
 
-function readAuthDb(): PersistedAuthDb {
-  const storePath = getStorePath();
-  let accounts: StoredAccount[] = [];
-  if (fs.existsSync(storePath)) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(storePath, 'utf8')) as Partial<PersistedAuthDb>;
-      if (Array.isArray(raw.accounts)) {
-        accounts = raw.accounts;
-      }
-    } catch {
-      accounts = [];
-    }
-  }
+function serverEnv(key: string): string | undefined {
+  return process.env[key] ?? loadEnvLocalOverrides()[key];
+}
 
-  // Optional server-only bootstrap from process.env / .env.local (never VITE_* client env)
+function fromRow(row: any): StoredAccount {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    phone: row.phone ?? '',
+    role: row.role,
+    status: row.status,
+    passwordSalt: row.password_salt,
+    passwordHash: row.password_hash,
+    businessName: row.business_name ?? undefined,
+    hubCity: row.hub_city ?? undefined,
+    cacNumber: row.cac_number ?? undefined,
+    createdAt: row.created_at,
+  };
+}
+
+function toRow(account: StoredAccount) {
+  return {
+    id: account.id,
+    name: account.name,
+    email: account.email,
+    phone: account.phone,
+    role: account.role,
+    status: account.status,
+    password_salt: account.passwordSalt,
+    password_hash: account.passwordHash,
+    business_name: account.businessName ?? null,
+    hub_city: account.hubCity ?? null,
+    cac_number: account.cacNumber ?? null,
+    created_at: account.createdAt,
+  };
+}
+
+async function ensureBootstrapAccounts(): Promise<void> {
   const localEnv = loadEnvLocalOverrides();
-  const getServerEnv = (k: string) => process.env[k] ?? localEnv[k];
+  const getEnv = (key: string) => process.env[key] ?? localEnv[key];
+  const candidates: Array<{ email?: string; password?: string; role: UserRole; name: string }> = [
+    {
+      email: getEnv('LUMA_ADMIN_EMAIL'),
+      password: getEnv('LUMA_ADMIN_PASSWORD'),
+      role: 'admin',
+      name: 'Store Operations Admin',
+    },
+    {
+      email: getEnv('LUMA_SELLER_EMAIL'),
+      password: getEnv('LUMA_SELLER_PASSWORD'),
+      role: 'seller',
+      name: 'Authorized Merchant',
+    },
+  ];
 
-  const ensureBootstrapAccount = (
-    email: string | undefined,
-    password: string | undefined,
-    role: UserRole,
-    name: string,
-  ) => {
-    if (!email || !password) return;
-    const normEmail = email.trim().toLowerCase();
-    if (!normEmail || accounts.some((a) => a.email === normEmail)) return;
-    const { salt, hash } = hashPassword(password);
-    accounts.push({
-      id: `usr-${role}-${crypto.randomUUID().slice(0, 8)}`,
-      name,
-      email: normEmail,
+  for (const candidate of candidates) {
+    if (!candidate.email || !candidate.password) continue;
+    const email = candidate.email.trim().toLowerCase();
+    if (!email) continue;
+    const { data, error } = await supabase
+      .from('luma_accounts')
+      .select('id')
+      .eq('email', email)
+      .maybeSingle();
+    if (error) throw error;
+    if (data) continue;
+
+    const { salt, hash } = hashPassword(candidate.password);
+    const account: StoredAccount = {
+      id: `usr-${candidate.role}-${crypto.randomUUID().slice(0, 8)}`,
+      name: candidate.name,
+      email,
       phone: '',
-      role,
+      role: candidate.role,
       status: 'active',
       passwordSalt: salt,
       passwordHash: hash,
       createdAt: new Date().toISOString(),
-    });
-  };
-
-  ensureBootstrapAccount(
-    getServerEnv('LUMA_ADMIN_EMAIL'),
-    getServerEnv('LUMA_ADMIN_PASSWORD'),
-    'admin',
-    'Store Operations Admin',
-  );
-  ensureBootstrapAccount(
-    getServerEnv('LUMA_SELLER_EMAIL'),
-    getServerEnv('LUMA_SELLER_PASSWORD'),
-    'seller',
-    'Authorized Merchant',
-  );
-
-  return { accounts };
+    };
+    const { error: insertError } = await supabase
+      .from('luma_accounts')
+      .insert(toRow(account));
+    // A concurrent request may have inserted the same unique email.
+    if (insertError && insertError.code !== '23505') throw insertError;
+  }
 }
 
-function writeAuthDb(db: PersistedAuthDb): void {
-  fs.writeFileSync(getStorePath(), JSON.stringify(db, null, 2), 'utf8');
+async function getAccountByEmail(email: string): Promise<StoredAccount | null> {
+  const { data, error } = await supabase
+    .from('luma_accounts')
+    .select('*')
+    .eq('email', email)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? fromRow(data) : null;
+}
+
+async function getAccountById(id: string): Promise<StoredAccount | null> {
+  const { data, error } = await supabase
+    .from('luma_accounts')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? fromRow(data) : null;
+}
+
+async function getAllAccounts(): Promise<StoredAccount[]> {
+  const { data, error } = await supabase
+    .from('luma_accounts')
+    .select('*')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []).map(fromRow);
+}
+
+async function insertAccount(account: StoredAccount): Promise<void> {
+  const { error } = await supabase.from('luma_accounts').insert(toRow(account));
+  if (error) {
+    if (error.code === '23505') {
+      const duplicate = new Error('DUPLICATE_ACCOUNT');
+      throw duplicate;
+    }
+    throw error;
+  }
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -157,9 +201,13 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
   for (const part of cookieHeader.split(';')) {
     const idx = part.indexOf('=');
     if (idx <= 0) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    out[k] = decodeURIComponent(v);
+    const key = part.slice(0, idx).trim();
+    const value = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(value);
+    } catch {
+      out[key] = value;
+    }
   }
   return out;
 }
@@ -173,9 +221,7 @@ function sendJson(
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
-  for (const [k, v] of Object.entries(extraHeaders)) {
-    res.setHeader(k, v);
-  }
+  for (const [key, value] of Object.entries(extraHeaders)) res.setHeader(key, value);
   res.end(JSON.stringify(body));
 }
 
@@ -208,10 +254,7 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
       chunks.push(chunk);
     });
     req.on('end', () => {
-      if (chunks.length === 0) {
-        resolve({});
-        return;
-      }
+      if (chunks.length === 0) return resolve({});
       try {
         const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
@@ -232,8 +275,7 @@ function isSameOrigin(req: IncomingMessage): boolean {
   const host = req.headers.host;
   if (!origin || !host) return true;
   try {
-    const parsedOrigin = new URL(origin);
-    return parsedOrigin.host === host;
+    return new URL(origin).host === host;
   } catch {
     return false;
   }
@@ -250,9 +292,20 @@ function checkRateLimit(key: string): boolean {
   return bucket.count <= RATE_MAX_ATTEMPTS;
 }
 
-function createSessionCookie(req: IncomingMessage, userId: string): string {
+function hashSessionToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+async function createSessionCookie(req: IncomingMessage, userId: string): Promise<string> {
   const token = crypto.randomBytes(32).toString('base64url');
-  sessions.set(token, { userId, expiresAt: Date.now() + SESSION_TTL_MS });
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+  const { error } = await supabase.from('luma_sessions').insert({
+    token_hash: hashSessionToken(token),
+    user_id: userId,
+    expires_at: expiresAt,
+  });
+  if (error) throw error;
+
   const isHttps =
     req.headers['x-forwarded-proto'] === 'https' ||
     Boolean((req.socket as { encrypted?: boolean }).encrypted);
@@ -271,26 +324,42 @@ function clearSessionCookie(): string {
   return `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
 }
 
-function revokeUserSessions(userId: string): void {
-  for (const [token, sess] of sessions.entries()) {
-    if (sess.userId === userId) {
-      sessions.delete(token);
-    }
-  }
+async function deleteSession(token: string): Promise<void> {
+  const { error } = await supabase
+    .from('luma_sessions')
+    .delete()
+    .eq('token_hash', hashSessionToken(token));
+  if (error) throw error;
 }
 
-function getAuthenticatedAccount(req: IncomingMessage, db: PersistedAuthDb): StoredAccount | null {
-  const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[SESSION_COOKIE_NAME];
+async function revokeUserSessions(userId: string): Promise<void> {
+  const { error } = await supabase.from('luma_sessions').delete().eq('user_id', userId);
+  if (error) throw error;
+}
+
+async function getAuthenticatedAccount(req: IncomingMessage): Promise<StoredAccount | null> {
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME];
   if (!token) return null;
-  const sess = sessions.get(token);
-  if (!sess) return null;
-  if (Date.now() > sess.expiresAt) {
-    sessions.delete(token);
+
+  const { data: session, error } = await supabase
+    .from('luma_sessions')
+    .select('user_id, expires_at')
+    .eq('token_hash', hashSessionToken(token))
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle();
+  if (error) throw error;
+  if (!session) {
+    // Remove an expired matching token if it exists.
+    await deleteSession(token);
     return null;
   }
-  const account = db.accounts.find((a) => a.id === sess.userId && a.status === 'active');
-  return account ?? null;
+
+  const account = await getAccountById(session.user_id);
+  if (!account || account.status !== 'active') {
+    await deleteSession(token);
+    return null;
+  }
+  return account;
 }
 
 function toPublicSession(account: StoredAccount | null) {
@@ -319,407 +388,410 @@ export async function handleAuthApiRequest(
   const url = (req.url ?? '').split('?')[0];
   if (!url.startsWith('/api/auth/')) return false;
 
-  const method = (req.method ?? 'GET').toUpperCase();
-  if (method !== 'GET' && !isSameOrigin(req)) {
-    sendJson(res, 403, { error: 'Cross-origin request rejected.' });
-    return true;
-  }
-
-  const db = readAuthDb();
-
-  if (method === 'GET' && url === '/api/auth/session') {
-    const account = getAuthenticatedAccount(req, db);
-    sendJson(res, 200, {
-      authenticated: Boolean(account),
-      session: toPublicSession(account),
-    });
-    return true;
-  }
-
-  if (method === 'POST' && url === '/api/auth/logout') {
-    const cookies = parseCookies(req.headers.cookie);
-    const token = cookies[SESSION_COOKIE_NAME];
-    if (token) sessions.delete(token);
-    sendJson(
-      res,
-      200,
-      { ok: true, session: toPublicSession(null) },
-      { 'Set-Cookie': clearSessionCookie() },
-    );
-    return true;
-  }
-
-  const clientIp = req.socket.remoteAddress ?? 'local';
-
-  if (method === 'POST' && url === '/api/auth/buyer/register') {
-    if (!checkRateLimit(`reg:${clientIp}`)) {
-      sendJson(res, 429, { error: 'Too many requests. Please wait a few minutes.' });
+  try {
+    const method = (req.method ?? 'GET').toUpperCase();
+    if (method !== 'GET' && !isSameOrigin(req)) {
+      sendJson(res, 403, { error: 'Cross-origin request rejected.' });
       return true;
     }
 
-    let body: Record<string, unknown>;
-    try {
-      body = await readJsonBody(req);
-    } catch {
-      sendJson(res, 400, { error: 'Invalid request payload.' });
-      return true;
-    }
+    await ensureBootstrapAccounts();
 
-    const fullName = typeof body.fullName === 'string' ? body.fullName.trim().slice(0, 120) : '';
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
-    const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 40) : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-
-    if (!fullName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      sendJson(res, 400, { error: 'Enter your full name and a valid email address.' });
-      return true;
-    }
-    if (password.length < 8 || password.length > 128) {
-      sendJson(res, 400, { error: 'Password must be between 8 and 128 characters.' });
-      return true;
-    }
-    if (db.accounts.some((a) => a.email === email)) {
-      sendJson(res, 409, { error: 'An account with this email already exists.' });
-      return true;
-    }
-
-    // Strict least-privilege: buyer registration ALWAYS creates role='buyer', ignoring any client role field
-    const { salt, hash } = hashPassword(password);
-    const newAccount: StoredAccount = {
-      id: `usr-buyer-${crypto.randomUUID().slice(0, 8)}`,
-      name: fullName,
-      email,
-      phone,
-      role: 'buyer',
-      status: 'active',
-      passwordSalt: salt,
-      passwordHash: hash,
-      createdAt: new Date().toISOString(),
-    };
-    db.accounts.push(newAccount);
-    writeAuthDb(db);
-
-    const cookie = createSessionCookie(req, newAccount.id);
-    sendJson(
-      res,
-      201,
-      { authenticated: true, session: toPublicSession(newAccount) },
-      { 'Set-Cookie': cookie },
-    );
-    return true;
-  }
-
-  if (
-    method === 'POST' &&
-    (url === '/api/auth/buyer/login' ||
-      url === '/api/auth/seller/login' ||
-      url === '/api/auth/admin/login')
-  ) {
-    let body: Record<string, unknown>;
-    try {
-      body = await readJsonBody(req);
-    } catch {
-      sendJson(res, 400, { error: 'Invalid request payload.' });
-      return true;
-    }
-
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-
-    if (!checkRateLimit(`login:${clientIp}:${email}`)) {
-      sendJson(res, 429, { error: 'Too many login attempts. Please try again shortly.' });
-      return true;
-    }
-
-    const account = db.accounts.find((a) => a.email === email);
-    if (!account || !verifyPassword(password, account.passwordSalt, account.passwordHash)) {
-      sendJson(res, 401, { error: 'Invalid email or password.' });
-      return true;
-    }
-
-    if (account.status === 'pending_admin_approval') {
-      sendJson(res, 403, {
-        error: 'Your merchant application is pending Store Operations approval.',
+    if (method === 'GET' && url === '/api/auth/session') {
+      const account = await getAuthenticatedAccount(req);
+      sendJson(res, 200, {
+        authenticated: Boolean(account),
+        session: toPublicSession(account),
       });
       return true;
     }
 
-    if (account.status !== 'active') {
-      sendJson(res, 403, { error: 'This account is not active.' });
+    if (method === 'POST' && url === '/api/auth/logout') {
+      const token = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME];
+      if (token) await deleteSession(token);
+      sendJson(
+        res,
+        200,
+        { ok: true, session: toPublicSession(null) },
+        { 'Set-Cookie': clearSessionCookie() },
+      );
       return true;
     }
 
-    const isAdminEndpoint = url === '/api/auth/admin/login';
-    const isSellerEndpoint = url === '/api/auth/seller/login';
+    const clientIp = req.socket.remoteAddress ?? 'local';
 
-    if (isAdminEndpoint && account.role !== 'admin') {
-      sendJson(res, 403, {
-        error: 'Store Operations Admin authorization is required.',
+    if (method === 'POST' && url === '/api/auth/buyer/register') {
+      if (!checkRateLimit(`reg:${clientIp}`)) {
+        sendJson(res, 429, { error: 'Too many requests. Please wait a few minutes.' });
+        return true;
+      }
+
+      let body: Record<string, unknown>;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        sendJson(res, 400, { error: 'Invalid request payload.' });
+        return true;
+      }
+
+      const fullName = typeof body.fullName === 'string' ? body.fullName.trim().slice(0, 120) : '';
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
+      const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 40) : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+
+      if (!fullName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        sendJson(res, 400, { error: 'Enter your full name and a valid email address.' });
+        return true;
+      }
+      if (password.length < 8 || password.length > 128) {
+        sendJson(res, 400, { error: 'Password must be between 8 and 128 characters.' });
+        return true;
+      }
+
+      const { salt, hash } = hashPassword(password);
+      const newAccount: StoredAccount = {
+        id: `usr-buyer-${crypto.randomUUID().slice(0, 8)}`,
+        name: fullName,
+        email,
+        phone,
+        role: 'buyer',
+        status: 'active',
+        passwordSalt: salt,
+        passwordHash: hash,
+        createdAt: new Date().toISOString(),
+      };
+      try {
+        await insertAccount(newAccount);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'DUPLICATE_ACCOUNT') {
+          sendJson(res, 409, { error: 'An account with this email already exists.' });
+          return true;
+        }
+        throw error;
+      }
+
+      const cookie = await createSessionCookie(req, newAccount.id);
+      sendJson(
+        res,
+        201,
+        { authenticated: true, session: toPublicSession(newAccount) },
+        { 'Set-Cookie': cookie },
+      );
+      return true;
+    }
+
+    if (
+      method === 'POST' &&
+      (url === '/api/auth/buyer/login' ||
+        url === '/api/auth/seller/login' ||
+        url === '/api/auth/admin/login')
+    ) {
+      let body: Record<string, unknown>;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        sendJson(res, 400, { error: 'Invalid request payload.' });
+        return true;
+      }
+
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!checkRateLimit(`login:${clientIp}:${email}`)) {
+        sendJson(res, 429, { error: 'Too many login attempts. Please try again shortly.' });
+        return true;
+      }
+
+      const account = await getAccountByEmail(email);
+      if (!account || !verifyPassword(password, account.passwordSalt, account.passwordHash)) {
+        sendJson(res, 401, { error: 'Invalid email or password.' });
+        return true;
+      }
+      if (account.status === 'pending_admin_approval') {
+        sendJson(res, 403, {
+          error: 'Your merchant application is pending Store Operations approval.',
+        });
+        return true;
+      }
+      if (account.status !== 'active') {
+        sendJson(res, 403, { error: 'This account is not active.' });
+        return true;
+      }
+
+      const isAdminEndpoint = url === '/api/auth/admin/login';
+      const isSellerEndpoint = url === '/api/auth/seller/login';
+      if (isAdminEndpoint && account.role !== 'admin') {
+        sendJson(res, 403, { error: 'Store Operations Admin authorization is required.' });
+        return true;
+      }
+      if (isSellerEndpoint && account.role !== 'seller' && account.role !== 'admin') {
+        sendJson(res, 403, { error: 'This account does not have Seller Portal authorization.' });
+        return true;
+      }
+      if (!isAdminEndpoint && !isSellerEndpoint && account.role !== 'buyer' && account.role !== 'admin') {
+        sendJson(res, 403, {
+          error: 'Please sign in through the Seller Portal with your merchant account.',
+        });
+        return true;
+      }
+
+      const cookie = await createSessionCookie(req, account.id);
+      sendJson(
+        res,
+        200,
+        { authenticated: true, session: toPublicSession(account) },
+        { 'Set-Cookie': cookie },
+      );
+      return true;
+    }
+
+    if (method === 'POST' && url === '/api/auth/seller/apply') {
+      if (!checkRateLimit(`apply:${clientIp}`)) {
+        sendJson(res, 429, { error: 'Too many applications submitted. Try again later.' });
+        return true;
+      }
+
+      let body: Record<string, unknown>;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        sendJson(res, 400, { error: 'Invalid application payload.' });
+        return true;
+      }
+
+      const businessName = typeof body.businessName === 'string' ? body.businessName.trim().slice(0, 120) : '';
+      const contactName = typeof body.contactName === 'string' ? body.contactName.trim().slice(0, 120) : '';
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
+      const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 40) : '';
+      const hubCity = typeof body.hubCity === 'string' ? body.hubCity.trim().slice(0, 80) : '';
+      const cacNumber = typeof body.cacNumber === 'string' ? body.cacNumber.trim().slice(0, 40) : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+
+      if (!businessName || !contactName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !phone) {
+        sendJson(res, 400, {
+          error: 'Business name, contact name, valid work email, and phone are required.',
+        });
+        return true;
+      }
+      if (password.length < 8 || password.length > 128) {
+        sendJson(res, 400, { error: 'Choose a password of at least 8 characters for future login.' });
+        return true;
+      }
+
+      const { salt, hash } = hashPassword(password);
+      const application: StoredAccount = {
+        id: `APP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+        name: contactName,
+        email,
+        phone,
+        role: 'seller',
+        status: 'pending_admin_approval',
+        passwordSalt: salt,
+        passwordHash: hash,
+        businessName,
+        hubCity,
+        cacNumber,
+        createdAt: new Date().toISOString(),
+      };
+      try {
+        await insertAccount(application);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'DUPLICATE_ACCOUNT') {
+          sendJson(res, 409, {
+            error: 'An account or pending application already exists for this email.',
+          });
+          return true;
+        }
+        throw error;
+      }
+
+      sendJson(res, 202, {
+        accepted: true,
+        applicationId: application.id,
+        status: 'pending_admin_approval',
+        message:
+          'Application received. Store Operations will review and approve your merchant credentials before Seller Portal access is enabled.',
       });
       return true;
     }
 
-    if (isSellerEndpoint && account.role !== 'seller' && account.role !== 'admin') {
-      sendJson(res, 403, {
-        error: 'This account does not have Seller Portal authorization.',
-      });
+    if (method === 'GET' && url === '/api/auth/admin/applications') {
+      const actor = await getAuthenticatedAccount(req);
+      if (!actor) {
+        sendJson(res, 401, { error: 'Authentication required.' });
+        return true;
+      }
+      if (actor.role !== 'admin') {
+        sendJson(res, 403, { error: 'Admin permission required.' });
+        return true;
+      }
+
+      const accounts = await getAllAccounts();
+      const applications = accounts
+        .filter((account) => account.role === 'seller' && account.status !== 'active')
+        .map((account) => ({
+          id: account.id,
+          contactName: account.name,
+          email: account.email,
+          phone: account.phone,
+          businessName: account.businessName ?? '',
+          hubCity: account.hubCity ?? '',
+          cacNumber: account.cacNumber ?? '',
+          status: account.status,
+          createdAt: account.createdAt,
+        }));
+      sendJson(res, 200, { applications });
       return true;
     }
 
-    if (!isAdminEndpoint && !isSellerEndpoint && account.role !== 'buyer' && account.role !== 'admin') {
-      sendJson(res, 403, {
-        error: 'Please sign in through the Seller Portal with your merchant account.',
-      });
+    if (method === 'POST' && url === '/api/auth/admin/review') {
+      const actor = await getAuthenticatedAccount(req);
+      if (!actor) {
+        sendJson(res, 401, { error: 'Authentication required.' });
+        return true;
+      }
+      if (actor.role !== 'admin') {
+        sendJson(res, 403, { error: 'Admin permission required.' });
+        return true;
+      }
+
+      let body: Record<string, unknown>;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        sendJson(res, 400, { error: 'Invalid request payload.' });
+        return true;
+      }
+
+      const applicationId = typeof body.applicationId === 'string' ? body.applicationId : '';
+      const decision =
+        body.decision === 'approve' ? 'active' :
+        body.decision === 'reject' ? 'rejected' : null;
+      if (!applicationId || !decision) {
+        sendJson(res, 400, { error: 'applicationId and decision (approve|reject) are required.' });
+        return true;
+      }
+
+      const target = await getAccountById(applicationId);
+      if (!target || target.role !== 'seller') {
+        sendJson(res, 404, { error: 'Application not found.' });
+        return true;
+      }
+
+      const { error } = await supabase
+        .from('luma_accounts')
+        .update({ status: decision })
+        .eq('id', applicationId);
+      if (error) throw error;
+      if (decision === 'rejected') await revokeUserSessions(target.id);
+      sendJson(res, 200, { ok: true, id: target.id, status: decision });
       return true;
     }
 
-    const cookie = createSessionCookie(req, account.id);
-    sendJson(
-      res,
-      200,
-      { authenticated: true, session: toPublicSession(account) },
-      { 'Set-Cookie': cookie },
-    );
-    return true;
-  }
+    if (method === 'GET' && url === '/api/auth/admin/overview') {
+      const actor = await getAuthenticatedAccount(req);
+      if (!actor) {
+        sendJson(res, 401, { error: 'Authentication required.' });
+        return true;
+      }
+      if (actor.role !== 'admin') {
+        sendJson(res, 403, { error: 'Admin permission required.' });
+        return true;
+      }
 
-  if (method === 'POST' && url === '/api/auth/seller/apply') {
-    if (!checkRateLimit(`apply:${clientIp}`)) {
-      sendJson(res, 429, { error: 'Too many applications submitted. Try again later.' });
-      return true;
-    }
+      const [allAccounts, sessionsResult] = await Promise.all([
+        getAllAccounts(),
+        supabase
+          .from('luma_sessions')
+          .select('token_hash', { count: 'exact', head: true })
+          .gt('expires_at', new Date().toISOString()),
+      ]);
+      if (sessionsResult.error) throw sessionsResult.error;
 
-    let body: Record<string, unknown>;
-    try {
-      body = await readJsonBody(req);
-    } catch {
-      sendJson(res, 400, { error: 'Invalid application payload.' });
-      return true;
-    }
-
-    const businessName =
-      typeof body.businessName === 'string' ? body.businessName.trim().slice(0, 120) : '';
-    const contactName =
-      typeof body.contactName === 'string' ? body.contactName.trim().slice(0, 120) : '';
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
-    const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 40) : '';
-    const hubCity = typeof body.hubCity === 'string' ? body.hubCity.trim().slice(0, 80) : '';
-    const cacNumber =
-      typeof body.cacNumber === 'string' ? body.cacNumber.trim().slice(0, 40) : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-
-    if (!businessName || !contactName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !phone) {
-      sendJson(res, 400, {
-        error: 'Business name, contact name, valid work email, and phone are required.',
-      });
-      return true;
-    }
-    if (password.length < 8 || password.length > 128) {
-      sendJson(res, 400, { error: 'Choose a password of at least 8 characters for future login.' });
-      return true;
-    }
-    if (db.accounts.some((a) => a.email === email)) {
-      sendJson(res, 409, {
-        error: 'An account or pending application already exists for this email.',
-      });
-      return true;
-    }
-
-    // Never issue a session cookie or active seller role on application
-    const { salt, hash } = hashPassword(password);
-    const applicationId = `APP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    db.accounts.push({
-      id: applicationId,
-      name: contactName,
-      email,
-      phone,
-      role: 'seller',
-      status: 'pending_admin_approval',
-      passwordSalt: salt,
-      passwordHash: hash,
-      businessName,
-      hubCity,
-      cacNumber,
-      createdAt: new Date().toISOString(),
-    });
-    writeAuthDb(db);
-
-    sendJson(res, 202, {
-      accepted: true,
-      applicationId,
-      status: 'pending_admin_approval',
-      message:
-        'Application received. Store Operations will review and approve your merchant credentials before Seller Portal access is enabled.',
-    });
-    return true;
-  }
-
-  // Admin-only Merchant Application Review endpoints
-  if (method === 'GET' && url === '/api/auth/admin/applications') {
-    const actor = getAuthenticatedAccount(req, db);
-    if (!actor) {
-      sendJson(res, 401, { error: 'Authentication required.' });
-      return true;
-    }
-    if (actor.role !== 'admin') {
-      sendJson(res, 403, { error: 'Admin permission required.' });
-      return true;
-    }
-    const applications = db.accounts
-      .filter((a) => a.role === 'seller' && a.status !== 'active')
-      .map((a) => ({
-        id: a.id,
-        contactName: a.name,
-        email: a.email,
-        phone: a.phone,
-        businessName: a.businessName ?? '',
-        hubCity: a.hubCity ?? '',
-        cacNumber: a.cacNumber ?? '',
-        status: a.status,
-        createdAt: a.createdAt,
+      const accounts = allAccounts.map((account) => ({
+        id: account.id,
+        name: account.name,
+        email: account.email,
+        phone: account.phone,
+        role: account.role,
+        status: account.status,
+        businessName: account.businessName ?? '',
+        hubCity: account.hubCity ?? '',
+        cacNumber: account.cacNumber ?? '',
+        createdAt: account.createdAt,
       }));
-    sendJson(res, 200, { applications });
+      const stats = {
+        totalAccounts: accounts.length,
+        activeBuyers: accounts.filter((account) => account.role === 'buyer' && account.status === 'active').length,
+        activeSellers: accounts.filter((account) => account.role === 'seller' && account.status === 'active').length,
+        pendingSellers: accounts.filter((account) => account.role === 'seller' && account.status === 'pending_admin_approval').length,
+        rejectedAccounts: accounts.filter((account) => account.status === 'rejected').length,
+        adminCount: accounts.filter((account) => account.role === 'admin' && account.status === 'active').length,
+        activeSessionsCount: sessionsResult.count ?? 0,
+      };
+      sendJson(res, 200, { accounts, stats });
+      return true;
+    }
+
+    if (method === 'POST' && url === '/api/auth/admin/users/status') {
+      const actor = await getAuthenticatedAccount(req);
+      if (!actor) {
+        sendJson(res, 401, { error: 'Authentication required.' });
+        return true;
+      }
+      if (actor.role !== 'admin') {
+        sendJson(res, 403, { error: 'Admin permission required.' });
+        return true;
+      }
+
+      let body: Record<string, unknown>;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        sendJson(res, 400, { error: 'Invalid request payload.' });
+        return true;
+      }
+
+      const userId = typeof body.userId === 'string' ? body.userId : '';
+      const nextStatus =
+        body.status === 'active' ? 'active' :
+        body.status === 'rejected' ? 'rejected' : null;
+      if (!userId || !nextStatus) {
+        sendJson(res, 400, { error: 'userId and status (active|rejected) are required.' });
+        return true;
+      }
+
+      const target = await getAccountById(userId);
+      if (!target) {
+        sendJson(res, 404, { error: 'Account not found.' });
+        return true;
+      }
+      if (target.id === actor.id) {
+        sendJson(res, 400, { error: 'Admins cannot suspend their own active session account.' });
+        return true;
+      }
+      if (target.role === 'admin') {
+        sendJson(res, 403, { error: 'Admin accounts cannot be suspended from the directory UI.' });
+        return true;
+      }
+
+      const { error } = await supabase
+        .from('luma_accounts')
+        .update({ status: nextStatus })
+        .eq('id', userId);
+      if (error) throw error;
+      if (nextStatus === 'rejected') await revokeUserSessions(userId);
+      sendJson(res, 200, { ok: true, id: userId, status: nextStatus });
+      return true;
+    }
+
+    sendJson(res, 404, { error: 'Auth endpoint not found.' });
+    return true;
+  } catch (error) {
+    // Log server-side details for diagnosis; never expose database credentials or internals.
+    console.error('Auth API error:', error);
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: 'Authentication service temporarily unavailable.' });
+    }
     return true;
   }
-
-  if (method === 'POST' && url === '/api/auth/admin/review') {
-    const actor = getAuthenticatedAccount(req, db);
-    if (!actor) {
-      sendJson(res, 401, { error: 'Authentication required.' });
-      return true;
-    }
-    if (actor.role !== 'admin') {
-      sendJson(res, 403, { error: 'Admin permission required.' });
-      return true;
-    }
-
-    let body: Record<string, unknown>;
-    try {
-      body = await readJsonBody(req);
-    } catch {
-      sendJson(res, 400, { error: 'Invalid request payload.' });
-      return true;
-    }
-
-    const applicationId = typeof body.applicationId === 'string' ? body.applicationId : '';
-    const decision = body.decision === 'approve' ? 'active' : body.decision === 'reject' ? 'rejected' : null;
-    if (!applicationId || !decision) {
-      sendJson(res, 400, { error: 'applicationId and decision (approve|reject) are required.' });
-      return true;
-    }
-
-    const target = db.accounts.find((a) => a.id === applicationId && a.role === 'seller');
-    if (!target) {
-      sendJson(res, 404, { error: 'Application not found.' });
-      return true;
-    }
-
-    target.status = decision;
-    if (decision === 'rejected') {
-      revokeUserSessions(target.id);
-    }
-    writeAuthDb(db);
-    sendJson(res, 200, { ok: true, id: target.id, status: target.status });
-    return true;
-  }
-
-  // Admin-only full user directory & platform overview
-  if (method === 'GET' && url === '/api/auth/admin/overview') {
-    const actor = getAuthenticatedAccount(req, db);
-    if (!actor) {
-      sendJson(res, 401, { error: 'Authentication required.' });
-      return true;
-    }
-    if (actor.role !== 'admin') {
-      sendJson(res, 403, { error: 'Admin permission required.' });
-      return true;
-    }
-
-    const now = Date.now();
-    for (const [token, sess] of sessions.entries()) {
-      if (now > sess.expiresAt) sessions.delete(token);
-    }
-
-    const accounts = db.accounts.map((a) => ({
-      id: a.id,
-      name: a.name,
-      email: a.email,
-      phone: a.phone,
-      role: a.role,
-      status: a.status,
-      businessName: a.businessName ?? '',
-      hubCity: a.hubCity ?? '',
-      cacNumber: a.cacNumber ?? '',
-      createdAt: a.createdAt,
-    }));
-
-    const stats = {
-      totalAccounts: accounts.length,
-      activeBuyers: accounts.filter((a) => a.role === 'buyer' && a.status === 'active').length,
-      activeSellers: accounts.filter((a) => a.role === 'seller' && a.status === 'active').length,
-      pendingSellers: accounts.filter(
-        (a) => a.role === 'seller' && a.status === 'pending_admin_approval',
-      ).length,
-      rejectedAccounts: accounts.filter((a) => a.status === 'rejected').length,
-      adminCount: accounts.filter((a) => a.role === 'admin' && a.status === 'active').length,
-      activeSessionsCount: sessions.size,
-    };
-
-    sendJson(res, 200, { accounts, stats });
-    return true;
-  }
-
-  // Admin-only user status control (activate / suspend non-admin accounts)
-  if (method === 'POST' && url === '/api/auth/admin/users/status') {
-    const actor = getAuthenticatedAccount(req, db);
-    if (!actor) {
-      sendJson(res, 401, { error: 'Authentication required.' });
-      return true;
-    }
-    if (actor.role !== 'admin') {
-      sendJson(res, 403, { error: 'Admin permission required.' });
-      return true;
-    }
-
-    let body: Record<string, unknown>;
-    try {
-      body = await readJsonBody(req);
-    } catch {
-      sendJson(res, 400, { error: 'Invalid request payload.' });
-      return true;
-    }
-
-    const userId = typeof body.userId === 'string' ? body.userId : '';
-    const nextStatus =
-      body.status === 'active' ? 'active' : body.status === 'rejected' ? 'rejected' : null;
-    if (!userId || !nextStatus) {
-      sendJson(res, 400, { error: 'userId and status (active|rejected) are required.' });
-      return true;
-    }
-
-    const target = db.accounts.find((a) => a.id === userId);
-    if (!target) {
-      sendJson(res, 404, { error: 'Account not found.' });
-      return true;
-    }
-    if (target.id === actor.id) {
-      sendJson(res, 400, { error: 'Admins cannot suspend their own active session account.' });
-      return true;
-    }
-    if (target.role === 'admin') {
-      sendJson(res, 403, { error: 'Admin accounts cannot be suspended from the directory UI.' });
-      return true;
-    }
-
-    target.status = nextStatus;
-    if (nextStatus === 'rejected') {
-      revokeUserSessions(target.id);
-    }
-    writeAuthDb(db);
-    sendJson(res, 200, { ok: true, id: target.id, status: target.status });
-    return true;
-  }
-
-  sendJson(res, 404, { error: 'Auth endpoint not found.' });
-  return true;
 }

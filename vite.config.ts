@@ -1,10 +1,11 @@
-import { defineConfig, type Plugin } from 'vite';
+﻿import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath, URL } from 'node:url';
-import { handleAuthApiRequest } from './server/authHandler';
 
-function lumaAuthMiddlewarePlugin(): Plugin {
+async function lumaAuthMiddlewarePlugin(): Promise<Plugin> {
+  const { handleAuthApiRequest } = await import('./server/authHandler.js');
+
   return {
     name: 'luma-stores-auth-api',
     configureServer(server) {
@@ -22,8 +23,12 @@ function lumaAuthMiddlewarePlugin(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), lumaAuthMiddlewarePlugin()],
+export default defineConfig(async ({ command }) => ({
+  plugins: [
+    react(),
+    tailwindcss(),
+    ...(command === 'serve' ? [await lumaAuthMiddlewarePlugin()] : []),
+  ],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -40,4 +45,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
