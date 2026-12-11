@@ -77,12 +77,13 @@ export function ProductModal({ product, onClose, onAddAndOpenBag }: ProductModal
       ref={dialogRef}
       aria-labelledby="product-modal-title"
       onClose={onClose}
-      className="m-auto w-[min(94vw,860px)] max-h-[90svh] overflow-y-auto rounded-3xl border border-[#D4A373]/25 bg-[#171310] p-0 text-[#F3ECE1] shadow-2xl"
+      {...({ closedby: 'any' } as Record<string, string>)}
+      className="luma-liquid-glass m-auto w-[min(94vw,860px)] max-h-[90svh] overflow-y-auto rounded-3xl p-0 text-[#F3ECE1]"
     >
       {product && (
-        <div className="grid md:grid-cols-12">
-          <div className="relative bg-[#120F0D] p-6 md:col-span-5 md:flex md:flex-col md:justify-between">
-            <div className="overflow-hidden rounded-2xl bg-[#251E18] p-2 ring-1 ring-[#F3ECE1]/10">
+        <div className="relative z-10 grid md:grid-cols-12">
+          <div className="relative border-b border-[#F3ECE1]/10 bg-[#0F0C0A]/55 p-6 md:col-span-5 md:flex md:flex-col md:justify-between md:border-r md:border-b-0">
+            <div className="overflow-hidden rounded-2xl bg-[#251E18]/80 p-2 ring-1 ring-[#F3ECE1]/10">
               <img
                 src={product.imageUrl}
                 alt={product.imageAlt}
@@ -91,7 +92,7 @@ export function ProductModal({ product, onClose, onAddAndOpenBag }: ProductModal
                 className="aspect-square w-full rounded-xl object-cover"
               />
             </div>
-            <div className="mt-4 rounded-2xl border border-[#F3ECE1]/10 bg-[#1D1713] p-3.5 text-[12px]">
+            <div className="mt-4 rounded-2xl border border-[#F3ECE1]/10 bg-[#120F0D]/75 p-3.5 text-[12px]">
               <p className="font-semibold text-[#E6BE7A]">SKU: {product.sku}</p>
               <p className="mt-0.5 text-[#B8AA99]">{product.serviceNote}</p>
             </div>
@@ -104,12 +105,12 @@ export function ProductModal({ product, onClose, onAddAndOpenBag }: ProductModal
                   <span className="text-[11.5px] font-semibold tracking-wider text-[#D4A373] uppercase">
                     {product.brand} • {product.category}
                   </span>
-                  <h1
+                  <h2
                     id="product-modal-title"
                     className="mt-1 text-[22px] leading-snug font-bold tracking-[-0.02em] text-[#F3ECE1]"
                   >
                     {product.name}
-                  </h1>
+                  </h2>
                 </div>
 
                 <button

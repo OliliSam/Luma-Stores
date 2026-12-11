@@ -1,20 +1,16 @@
 import { useMemo, useState } from 'react';
 import { m, useReducedMotion } from 'motion/react';
 import {
-  ArrowLeft,
   ArrowUpRight,
   Bookmark,
   CheckCircle2,
   CreditCard,
   Eye,
   Heart,
-  LogOut,
   MessageCircle,
   Package,
   Plus,
-  Shield,
   ShieldCheck,
-  ShoppingBag,
   Store,
   Trash2,
   Truck,
@@ -26,12 +22,11 @@ import { useCart } from '@/state/CartContext';
 import { useStore } from '@/state/StoreContext';
 import type { ActiveView, OrderStatus, Product } from '@/types/store';
 import { formatNaira } from '@/utils/currency';
-import { getInitials, type UserProfile } from '@/utils/profile';
-import { hasPermission, ROLE_LABELS, type AuthSession } from '@/utils/rbac';
+import type { UserProfile } from '@/utils/profile';
+import type { AuthSession } from '@/utils/rbac';
 import { buildGeneralConciergeUrl, LUMA_WHATSAPP_DISPLAY } from '@/utils/whatsapp';
 import { CatalogSection } from './CatalogSection';
 import { InteractiveCard3D } from './InteractiveCard3D';
-import { LumaLogo } from './LumaLogo';
 
 interface BuyerPortalProps {
   profile: UserProfile;
@@ -78,13 +73,11 @@ const WHATSAPP_TOPICS = [
 
 export function BuyerPortal({
   profile,
-  session,
   cartCount,
   isMotionPaused,
   onNavigate,
   onInspectProduct,
   onOpenCart,
-  onLogout,
 }: BuyerPortalProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const { products, orders, savedIds, settings, toggleSaved } = useStore();
@@ -112,97 +105,12 @@ export function BuyerPortal({
 
   return (
     <div className="relative z-10 min-h-[100svh] pb-24">
-      {/* Buyer Portal Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#F3ECE1]/10 bg-[#0F0D0B]/90 px-5 py-4 backdrop-blur-md sm:px-10 lg:px-14">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4 sm:gap-6">
-            <button
-              type="button"
-              onClick={() => onNavigate('store')}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-[#F3ECE1]/20 bg-[#171310] px-3.5 py-1.5 text-[12px] font-medium text-[#F3ECE1] transition-colors hover:border-[#D4A373] hover:text-[#E6BE7A]"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Home</span>
-            </button>
-
-            <LumaLogo className="hidden sm:inline-flex" />
-          </div>
-
-          <nav aria-label="Buyer Portal Navigation" className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#D4A373]/30 bg-[#171310] px-3.5 py-1.5 text-[12px] font-medium text-[#E6BE7A]">
-              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {session.name} • {ROLE_LABELS[session.role]}
-              </span>
-            </span>
-
-            {hasPermission(session, 'view:seller_portal') && (
-              <button
-                type="button"
-                onClick={() => onNavigate('seller')}
-                className="min-h-[38px] rounded-full border border-[#F3ECE1]/20 bg-[#171310] px-3.5 py-1.5 text-[12px] font-medium text-[#C9B9A6] hover:border-[#C87941] hover:text-[#F3ECE1]"
-              >
-                Seller Portal
-              </button>
-            )}
-
-            {hasPermission(session, 'view:admin_portal') && (
-              <button
-                type="button"
-                onClick={() => onNavigate('admin')}
-                className="min-h-[38px] rounded-full bg-[#E6BE7A] px-3.5 py-1.5 text-[12px] font-semibold text-[#100E0C] hover:bg-[#F3ECE1]"
-              >
-                Admin Portal
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#F3ECE1]/20 bg-[#171310] px-3.5 py-1.5 text-[12px] font-medium text-[#EFE6D8] hover:border-rose-400/50 hover:text-rose-200"
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Sign Out</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('me')}
-              aria-label={`Open Me profile for ${profile.fullName}`}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-[#D4A373]/30 bg-[#171310] pr-3 pl-1.5 py-1 text-[12px] font-medium text-[#F3ECE1] hover:border-[#E6BE7A]"
-            >
-              <span className="inline-flex h-6 w-6 items-center justify-center overflow-hidden rounded-full bg-[#251E18] text-[10px] font-bold text-[#E6BE7A]">
-                {profile.avatarDataUrl ? (
-                  <img
-                    src={profile.avatarDataUrl}
-                    alt=""
-                    width={24}
-                    height={24}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  getInitials(profile.fullName)
-                )}
-              </span>
-              <span>Me</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenCart}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-full bg-[#F3ECE1] px-4 py-1.5 text-[12.5px] font-semibold text-[#100E0C] hover:bg-[#E6BE7A]"
-            >
-              <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Bag ({cartCount})</span>
-            </button>
-          </nav>
-        </div>
-
-        {/* Buyer Portal Section Tabs */}
+      {/* Buyer Portal Workspace Sub-Nav */}
+      <div className="border-b border-[#F3ECE1]/10 bg-[#0F0D0B]/70 px-5 py-3.5 backdrop-blur-md sm:px-10 lg:px-14">
         <div
           role="tablist"
           aria-label="Buyer Portal Workspace"
-          className="mx-auto mt-4 flex max-w-7xl flex-wrap gap-2"
+          className="mx-auto flex max-w-7xl flex-wrap gap-2"
         >
           {[
             { id: 'showroom' as const, label: 'Showroom', icon: Store },
@@ -233,7 +141,7 @@ export function BuyerPortal({
             );
           })}
         </div>
-      </header>
+      </div>
 
       {/* Tab 1: Full Showroom */}
       {activeTab === 'showroom' && (

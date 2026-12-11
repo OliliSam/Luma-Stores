@@ -27,7 +27,7 @@ export default defineConfig(async ({ command }) => ({
   plugins: [
     react(),
     tailwindcss(),
-    ...(command === 'serve' ? [await lumaAuthMiddlewarePlugin()] : []),
+    ...(command === 'serve' && !process.env.VITEST ? [await lumaAuthMiddlewarePlugin()] : []),
   ],
   resolve: {
     alias: {

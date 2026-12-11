@@ -221,6 +221,8 @@ function sendJson(
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
   for (const [key, value] of Object.entries(extraHeaders)) res.setHeader(key, value);
   res.end(JSON.stringify(body));
 }
@@ -271,14 +273,33 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 }
 
 function isSameOrigin(req: IncomingMessage): boolean {
+  const hostHeader = req.headers['x-forwarded-host'] ?? req.headers.host;
+  const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
   const origin = req.headers.origin;
-  const host = req.headers.host;
-  if (!origin || !host) return true;
+  if (!origin || !host) {
+    const referer = req.headers.referer;
+    if (referer && host) {
+      try {
+        return new URL(referer).host === host;
+      } catch {
+        return false;
+      }
+    }
+    return process.env.NODE_ENV !== 'production' && process.env.VERCEL !== '1';
+  }
   try {
     return new URL(origin).host === host;
   } catch {
     return false;
   }
+}
+
+function getClientIp(req: IncomingMessage): string {
+  const forwarded = req.headers['x-vercel-forwarded-for'] ?? req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.length > 0) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.socket?.remoteAddress ?? 'local';
 }
 
 function checkRateLimit(key: string): boolean {
@@ -296,6 +317,14 @@ function hashSessionToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+function isSecureRequest(req: IncomingMessage): boolean {
+  return (
+    process.env.VERCEL === '1' ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted)
+  );
+}
+
 async function createSessionCookie(req: IncomingMessage, userId: string): Promise<string> {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
@@ -306,9 +335,6 @@ async function createSessionCookie(req: IncomingMessage, userId: string): Promis
   });
   if (error) throw error;
 
-  const isHttps =
-    req.headers['x-forwarded-proto'] === 'https' ||
-    Boolean((req.socket as { encrypted?: boolean }).encrypted);
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
@@ -316,12 +342,20 @@ async function createSessionCookie(req: IncomingMessage, userId: string): Promis
     'Path=/',
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
-  if (isHttps) parts.push('Secure');
+  if (isSecureRequest(req)) parts.push('Secure');
   return parts.join('; ');
 }
 
-function clearSessionCookie(): string {
-  return `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+function clearSessionCookie(req: IncomingMessage): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    'Max-Age=0',
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  return parts.join('; ');
 }
 
 async function deleteSession(token: string): Promise<void> {
@@ -413,12 +447,12 @@ export async function handleAuthApiRequest(
         res,
         200,
         { ok: true, session: toPublicSession(null) },
-        { 'Set-Cookie': clearSessionCookie() },
+        { 'Set-Cookie': clearSessionCookie(req) },
       );
       return true;
     }
 
-    const clientIp = req.socket.remoteAddress ?? 'local';
+    const clientIp = getClientIp(req);
 
     if (method === 'POST' && url === '/api/auth/buyer/register') {
       if (!checkRateLimit(`reg:${clientIp}`)) {
@@ -496,6 +530,10 @@ export async function handleAuthApiRequest(
 
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
       const password = typeof body.password === 'string' ? body.password : '';
+      if (!email || password.length === 0 || password.length > 128) {
+        sendJson(res, 401, { error: 'Invalid email or password.' });
+        return true;
+      }
       if (!checkRateLimit(`login:${clientIp}:${email}`)) {
         sendJson(res, 429, { error: 'Too many login attempts. Please try again shortly.' });
         return true;

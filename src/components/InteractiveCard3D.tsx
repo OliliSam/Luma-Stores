@@ -5,6 +5,7 @@ interface InteractiveCard3DProps {
   children: React.ReactNode;
   className?: string;
   index?: number;
+  interactive?: boolean;
 }
 
 const CARD_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -18,6 +19,7 @@ export function InteractiveCard3D({
   children,
   className = '',
   index = 0,
+  interactive = false,
 }: InteractiveCard3DProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -79,8 +81,17 @@ export function InteractiveCard3D({
           ? 'transform 90ms ease-out, border-color 220ms ease, box-shadow 220ms ease'
           : 'transform 480ms cubic-bezier(0.22, 1, 0.36, 1), border-color 280ms ease, box-shadow 280ms ease',
       }}
-      className={`group relative overflow-hidden rounded-3xl border border-[#F3ECE1]/12 bg-[#171310]/92 backdrop-blur-md hover:border-[#E6BE7A]/70 hover:shadow-[0_34px_90px_-18px_rgba(230,190,122,0.34),0_0_32px_rgba(200,121,65,0.22)] ${className}`}
+      className={`group relative overflow-hidden rounded-3xl border border-[#D4A373]/20 bg-gradient-to-b from-[#1A1511]/95 to-[#120E0B]/95 ring-1 ring-inset ring-[#F3ECE1]/8 backdrop-blur-md hover:border-[#E6BE7A]/70 hover:shadow-[0_34px_90px_-18px_rgba(230,190,122,0.34),0_0_32px_rgba(200,121,65,0.22)] ${interactive ? 'cursor-pointer' : ''} ${className}`}
     >
+      {/* Architectural corner registration ticks */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-3 left-3 h-2.5 w-2.5 border-t border-l border-[#D4A373]/45 transition-colors group-hover:border-[#E6BE7A]"
+      />
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute right-3 bottom-3 h-2.5 w-2.5 border-r border-b border-[#D4A373]/45 transition-colors group-hover:border-[#E6BE7A]"
+      />
       {/* Bright dual-layer warm brass cursor spotlight */}
       <div
         aria-hidden="true"

@@ -1,6 +1,15 @@
 export type PortalStage = 0 | 1 | 2 | 3;
 
-export type ActiveView = 'store' | 'buyer' | 'seller' | 'admin' | 'me';
+export type ActiveView =
+  | 'store'
+  | 'buyer'
+  | 'seller'
+  | 'admin'
+  | 'me'
+  | 'privacy'
+  | 'terms'
+  | 'accessibility'
+  | 'not_found';
 
 export type ProductCategory =
   | 'Inverter AC'

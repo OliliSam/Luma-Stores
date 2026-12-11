@@ -22,6 +22,7 @@ import {
   hasPermission,
   normalizeServerSession,
 } from '@/utils/rbac';
+import { getPathForView, parseRoute } from '@/utils/routing';
 
 describe('Currency and Inverter Utilities', () => {
   it('formats Naira amounts with ₦ symbol and no decimals', () => {
@@ -366,5 +367,21 @@ describe('Role-Based Access Control (RBAC)', () => {
     });
     expect(forged.role).toBe('guest');
     expect(normalizeServerSession(null).role).toBe('guest');
+  });
+
+  it('allows public legal and showroom routes for guests while gating portals', () => {
+    expect(canAccessView(GUEST_SESSION, 'privacy').allowed).toBe(true);
+    expect(canAccessView(GUEST_SESSION, 'terms').allowed).toBe(true);
+    expect(canAccessView(GUEST_SESSION, 'accessibility').allowed).toBe(true);
+    expect(canAccessView(GUEST_SESSION, 'not_found').allowed).toBe(true);
+
+    expect(parseRoute('/showroom')).toEqual({ view: 'store', scrollTo: 'catalog' });
+    expect(parseRoute('/privacy')).toEqual({ view: 'privacy' });
+    expect(parseRoute('/terms')).toEqual({ view: 'terms' });
+    expect(parseRoute('/accessibility')).toEqual({ view: 'accessibility' });
+    expect(parseRoute('/unknown-route')).toEqual({ view: 'not_found' });
+    expect(parseRoute('/', '#buyer')).toEqual({ view: 'buyer' });
+    expect(getPathForView('store', 'catalog')).toBe('/showroom');
+    expect(getPathForView('privacy')).toBe('/privacy');
   });
 });

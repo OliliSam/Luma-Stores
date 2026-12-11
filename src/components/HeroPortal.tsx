@@ -1,28 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { m, useReducedMotion } from 'motion/react';
 import {
-  LogOut,
-  Music2,
+  Compass,
+  Disc3,
+  Fingerprint,
+  PackageCheck,
   Pause,
   Play,
-  Shield,
-  ShieldCheck,
-  ShoppingBag,
   Sparkles,
-  Store,
   Volume2,
   VolumeX,
+  Warehouse,
 } from 'lucide-react';
 import type { PortalStage } from '@/types/store';
-import { hasPermission, ROLE_LABELS, type AuthSession } from '@/utils/rbac';
-import { LumaLogo } from './LumaLogo';
 
 interface HeroPortalProps {
-  session: AuthSession;
   isPaused: boolean;
   onTogglePause: () => void;
   onChoosePortal: (portal: 'buyer' | 'seller' | 'admin') => void;
-  onLogout: () => void;
+  onExploreShowroom: () => void;
 }
 
 // Symmetrical Contra-style loop: slit -> vertical pill -> circle -> 2:1 stadium -> circle -> vertical pill -> slit
@@ -38,11 +34,10 @@ const LOOP_SEQUENCE: ReadonlyArray<{ stage: PortalStage; durationMs: number }> =
 const EDITORIAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export function HeroPortal({
-  session,
   isPaused,
   onTogglePause,
   onChoosePortal,
-  onLogout,
+  onExploreShowroom,
 }: HeroPortalProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
 
@@ -327,61 +322,8 @@ export function HeroPortal({
         />
       </svg>
 
-      {/* Minimal Homepage Header: ONLY Luma Stores Logo (+ active session pill if signed in) */}
-      <m.header
-        inert={!showChrome || undefined}
-        onMouseEnter={() => setIsInteracting(true)}
-        onMouseLeave={() => setIsInteracting(false)}
-        initial={false}
-        animate={{
-          opacity: showChrome ? 1 : 0,
-          y: showChrome ? 0 : -16,
-        }}
-        transition={{ duration: prefersReducedMotion ? 0 : 0.55, ease: EDITORIAL_EASE }}
-        className={`relative z-20 flex w-full items-center justify-between gap-4 ${
-          showChrome ? 'pointer-events-auto' : 'pointer-events-none'
-        }`}
-      >
-        <a
-          href="#hero"
-          aria-label="Luma Stores Home"
-          className="inline-flex min-h-[36px] items-center text-[#F3ECE1] no-underline"
-        >
-          <LumaLogo />
-        </a>
-
-        {session.role !== 'guest' && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#D4A373]/30 bg-[#1D1713]/85 px-3.5 py-1.5 text-[12px] font-medium text-[#E6BE7A] backdrop-blur-md">
-              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {session.name} • {ROLE_LABELS[session.role]}
-              </span>
-            </span>
-            {hasPermission(session, 'view:admin_portal') && (
-              <button
-                type="button"
-                onClick={() => onChoosePortal('admin')}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#E6BE7A] px-3.5 py-1.5 text-[12px] font-semibold text-[#100E0C] hover:bg-[#F3ECE1]"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Admin Portal</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#F3ECE1]/20 bg-[#171310]/85 px-3.5 py-1.5 text-[12px] font-medium text-[#F3ECE1] backdrop-blur-md hover:border-rose-400/50 hover:text-rose-200"
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Sign Out</span>
-            </button>
-          </div>
-        )}
-      </m.header>
-
       {/* Centerpiece: LU | [Morphing Aperture Portal] | MA */}
-      <main className="relative z-10 my-auto flex flex-col items-center justify-center py-6">
+      <div className="relative z-10 my-auto flex flex-col items-center justify-center py-6">
         <h1 className="sr-only">
           Luma Stores — Home Appliances &amp; Inverter-Ready Living in Nigeria
         </h1>
@@ -395,7 +337,7 @@ export function HeroPortal({
             className="font-display mb-4 flex items-center gap-3 text-[2.4rem] font-extrabold tracking-[-0.04em] text-[#F3ECE1] uppercase"
           >
             <span>LU</span>
-            <span className="h-6 w-[2px] rounded-full bg-[#D4A373]" />
+            <span className="h-1.5 w-1.5 rotate-45 bg-[#D4A373]" />
             <span>MA</span>
           </m.div>
         )}
@@ -482,7 +424,7 @@ export function HeroPortal({
                 {ambientMode ? (
                   <Sparkles className="h-4 w-4 text-[#E6BE7A]" aria-hidden="true" />
                 ) : (
-                  <Music2 className="h-4 w-4" aria-hidden="true" />
+                  <Disc3 className="h-4 w-4" aria-hidden="true" />
                 )}
               </button>
 
@@ -505,7 +447,7 @@ export function HeroPortal({
                     </>
                   )}
                 </button>
-                <span aria-hidden="true" className="h-3 w-px bg-[#F3ECE1]/25" />
+                <span aria-hidden="true" className="hidden h-3 w-px bg-[#F3ECE1]/25 sm:inline-block" />
                 <span className="hidden text-[#D4A373] sm:inline">Lagos • Abuja</span>
               </div>
 
@@ -556,9 +498,9 @@ export function HeroPortal({
             </m.span>
           )}
         </div>
-      </main>
+      </div>
 
-      {/* Bottom Strip: Editorial Copy + Expanding Divider + Buyer or Seller Gate Prompt */}
+      {/* Bottom Strip: Editorial Copy + Expanding Divider + Showroom & Portal Gate */}
       <m.div
         inert={!showChrome || undefined}
         onMouseEnter={() => setIsInteracting(true)}
@@ -573,10 +515,20 @@ export function HeroPortal({
           showChrome ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
-        <p className="editorial-dropcap max-w-[330px] text-[13.5px] leading-[1.55] text-[#C9B9A6]">
-          Factory-sealed inverter ACs, refrigerators, washers, and hybrid solar systems stocked
-          locally in Lagos and Abuja—delivered and tested at your door.
-        </p>
+        <div className="space-y-3">
+          <p className="editorial-dropcap max-w-[340px] text-[13.5px] leading-[1.55] text-[#C9B9A6]">
+            Factory-sealed inverter ACs, refrigerators, washers, and hybrid solar systems stocked
+            locally in Lagos and Abuja—delivered and tested at your door.
+          </p>
+          <button
+            type="button"
+            onClick={onExploreShowroom}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-full border border-[#D4A373]/40 bg-[#1D1713]/85 px-4 py-1.5 text-[12.5px] font-semibold text-[#E6BE7A] backdrop-blur-md transition-all hover:border-[#E6BE7A] hover:bg-[#251E18]"
+          >
+            <Compass className="h-4 w-4" aria-hidden="true" />
+            <span>Explore Public Merchant Showroom</span>
+          </button>
+        </div>
 
         <m.div
           aria-hidden="true"
@@ -586,7 +538,7 @@ export function HeroPortal({
             opacity: showChrome ? 1 : 0,
           }}
           transition={{ duration: prefersReducedMotion ? 0 : 0.7, ease: EDITORIAL_EASE }}
-          className="hidden h-px flex-1 origin-center bg-gradient-to-r from-[#D4A373]/25 via-[#D4A373]/75 to-[#D4A373]/25 md:block"
+          className="block h-px w-full origin-left bg-gradient-to-r from-[#D4A373]/40 via-[#D4A373]/15 to-transparent md:flex-1 md:origin-center md:via-[#D4A373]/75 md:to-[#D4A373]/25"
         />
 
         <div className="flex flex-col items-start gap-2.5 md:items-end">
@@ -599,7 +551,7 @@ export function HeroPortal({
               onClick={() => onChoosePortal('buyer')}
               className="inline-flex min-h-[46px] items-center gap-2 rounded-full bg-[#F3ECE1] px-6 py-2.5 text-[13.5px] font-semibold text-[#100E0C] shadow-[0_12px_32px_-8px_rgba(212,163,115,0.45)] transition-all hover:scale-105 hover:bg-[#E6BE7A] hover:shadow-[0_18px_40px_-8px_rgba(230,190,122,0.65)]"
             >
-              <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+              <PackageCheck className="h-4 w-4" aria-hidden="true" />
               <span>I am a Buyer</span>
             </button>
 
@@ -608,7 +560,7 @@ export function HeroPortal({
               onClick={() => onChoosePortal('seller')}
               className="inline-flex min-h-[46px] items-center gap-2 rounded-full border border-[#D4A373]/45 bg-[#171310]/90 px-6 py-2.5 text-[13.5px] font-semibold text-[#F3ECE1] backdrop-blur-md transition-all hover:scale-105 hover:border-[#C87941] hover:bg-[#241B15]"
             >
-              <Store className="h-4 w-4 text-[#E6BE7A]" aria-hidden="true" />
+              <Warehouse className="h-4 w-4 text-[#E6BE7A]" aria-hidden="true" />
               <span>I am a Seller</span>
             </button>
           </div>
@@ -617,7 +569,7 @@ export function HeroPortal({
             onClick={() => onChoosePortal('admin')}
             className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#9E8C78] underline decoration-[#D4A373]/30 underline-offset-4 transition-colors hover:text-[#E6BE7A]"
           >
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <Fingerprint className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Store Operations? Admin Portal</span>
           </button>
         </div>

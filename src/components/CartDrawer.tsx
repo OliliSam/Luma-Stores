@@ -148,15 +148,16 @@ export function CartDrawer({ isOpen, onClose, onOrderPlaced }: CartDrawerProps) 
       ref={dialogRef}
       aria-labelledby="cart-drawer-title"
       onClose={onClose}
-      className="my-0 mr-0 ml-auto h-[100svh] max-h-[100svh] w-[min(100vw,540px)] max-w-none overflow-y-auto border-l border-[#D4A373]/25 bg-[#171310] p-0 text-[#F3ECE1] shadow-2xl"
+      {...({ closedby: 'any' } as Record<string, string>)}
+      className="luma-liquid-glass my-0 mr-0 ml-auto h-[100svh] max-h-[100svh] w-[min(100vw,540px)] max-w-none overflow-y-auto rounded-none border-l border-[#D4A373]/25 p-0 text-[#F3ECE1] sm:rounded-l-3xl"
     >
-      <div className="flex min-h-full flex-col justify-between">
+      <div className="relative z-10 flex min-h-full flex-col justify-between">
         {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#F3ECE1]/10 bg-[#171310]/95 px-5 py-4 backdrop-blur-md sm:px-6">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#F3ECE1]/10 bg-[#120F0C]/80 px-5 py-4 backdrop-blur-xl sm:px-6">
           <div>
-            <h1 id="cart-drawer-title" className="text-[18px] font-bold text-[#F3ECE1]">
+            <h2 id="cart-drawer-title" className="text-[18px] font-bold text-[#F3ECE1]">
               Your Luma Stores Bag ({summary.itemCount})
-            </h1>
+            </h2>
             <p className="text-[12px] text-[#B8AA99]">
               Official Warranty • Real-Time Inverter Sizing
             </p>

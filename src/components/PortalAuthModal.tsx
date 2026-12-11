@@ -237,7 +237,8 @@ export function PortalAuthModal({
       ref={dialogRef}
       aria-labelledby="rbac-auth-title"
       onClose={onClose}
-      className="m-auto w-[min(94vw,520px)] max-h-[90svh] overflow-y-auto rounded-2xl border border-[#D4A373]/25 bg-[#171310] p-6 text-[#F3ECE1] shadow-2xl sm:p-7"
+      {...({ closedby: 'any' } as Record<string, string>)}
+      className="luma-liquid-glass m-auto w-[min(94vw,520px)] max-h-[90svh] overflow-y-auto rounded-3xl p-6 text-[#F3ECE1] sm:p-7"
     >
       <div className="flex items-start justify-between gap-4 border-b border-[#F3ECE1]/10 pb-4">
         <div>

@@ -62,12 +62,18 @@ export function hasPermission(session: AuthSession, permission: Permission): boo
   return ROLE_PERMISSIONS[session.role].has(permission);
 }
 
+import type { ActiveView } from '../types/store';
+
 export function canAccessView(
   session: AuthSession,
-  view: 'store' | 'buyer' | 'seller' | 'admin' | 'me',
+  view: ActiveView,
 ): { allowed: boolean; requiredPermission?: Permission } {
   switch (view) {
     case 'store':
+    case 'privacy':
+    case 'terms':
+    case 'accessibility':
+    case 'not_found':
       return { allowed: true };
     case 'buyer':
       return {

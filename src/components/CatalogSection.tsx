@@ -2,14 +2,14 @@ import { useMemo, useRef, useState } from 'react';
 import { m, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import {
   ArrowUpRight,
+  Bookmark,
   CheckCircle2,
-  Eye,
-  Heart,
+  Gauge,
   MapPin,
+  Maximize2,
   MessageCircle,
   Plus,
   SlidersHorizontal,
-  Zap,
 } from 'lucide-react';
 import { SHOWROOM_HUBS } from '@/data/products';
 import { isProductPodEligibleInZone, useCart } from '@/state/CartContext';
@@ -23,6 +23,8 @@ import { InteractiveCard3D } from './InteractiveCard3D';
 interface CatalogSectionProps {
   isMotionPaused: boolean;
   onInspectProduct: (product: Product) => void;
+  canMutateBuyerBag?: boolean;
+  onRequireBuyerAuth?: (product: Product, intent: 'add' | 'save') => void;
 }
 
 const CATEGORIES: Array<'All' | ProductCategory> = [
@@ -55,6 +57,8 @@ const REVEAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 export function CatalogSection({
   isMotionPaused,
   onInspectProduct,
+  canMutateBuyerBag = true,
+  onRequireBuyerAuth,
 }: CatalogSectionProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const { state, zone, dispatch } = useCart();
@@ -100,6 +104,10 @@ export function CatalogSection({
     filteredProducts.length > 1 ? filteredProducts.slice(1) : filteredProducts;
 
   const handleQuickAdd = (product: Product) => {
+    if (!canMutateBuyerBag && onRequireBuyerAuth) {
+      onRequireBuyerAuth(product, 'add');
+      return;
+    }
     dispatch({ type: 'ADD_ITEM', product });
     setAddedId(product.id);
     window.setTimeout(() => {
@@ -107,8 +115,16 @@ export function CatalogSection({
     }, 1500);
   };
 
+  const handleToggleSave = (product: Product) => {
+    if (!canMutateBuyerBag && onRequireBuyerAuth) {
+      onRequireBuyerAuth(product, 'save');
+      return;
+    }
+    toggleSaved(product.id);
+  };
+
   return (
-    <main id="main-content" className="relative z-10 overflow-x-clip">
+    <div className="relative z-10 overflow-x-clip">
       {/* Seamless Vintage Marquee Bridge blending Hero -> Showroom */}
       <m.div
         initial={prefersReducedMotion ? false : { opacity: 0 }}
@@ -271,12 +287,12 @@ export function CatalogSection({
                       onClick={() => onInspectProduct(spotlightProduct)}
                       className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#D4A373]/35 bg-[#120F0D] px-5 py-2.5 text-[13px] font-medium text-[#F3ECE1] transition-all hover:scale-105 hover:border-[#E6BE7A] hover:text-[#E6BE7A]"
                     >
-                      <Eye className="h-4 w-4" aria-hidden="true" />
+                      <Maximize2 className="h-4 w-4" aria-hidden="true" />
                       <span>Full Specs</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => toggleSaved(spotlightProduct.id)}
+                      onClick={() => handleToggleSave(spotlightProduct)}
                       aria-label={`Save ${spotlightProduct.name} to Buyer Portal`}
                       aria-pressed={savedIds.includes(spotlightProduct.id)}
                       className={`inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border transition-all hover:scale-105 ${
@@ -285,7 +301,7 @@ export function CatalogSection({
                           : 'border-[#F3ECE1]/20 bg-[#120F0D] text-[#C9B9A6] hover:border-[#E6BE7A]'
                       }`}
                     >
-                      <Heart
+                      <Bookmark
                         className={`h-4 w-4 ${savedIds.includes(spotlightProduct.id) ? 'fill-current' : ''}`}
                         aria-hidden="true"
                       />
@@ -422,32 +438,38 @@ export function CatalogSection({
                   key={product.id}
                   className={isMiddleColumn ? 'luma-scroll-parallax-offset lg:mt-6' : ''}
                 >
-                  <InteractiveCard3D index={index} className="h-full p-5">
+                  <InteractiveCard3D index={index} interactive className="h-full p-5">
                     <div>
-                      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-b from-[#2A221B] to-[#15110E] p-2 ring-1 ring-[#F3ECE1]/10 transition-colors duration-300 group-hover:ring-[#E6BE7A]/40">
+                      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-b from-[#231C16] to-[#120F0D] p-2.5 ring-1 ring-[#D4A373]/18 transition-colors duration-300 group-hover:ring-[#E6BE7A]/45">
                         <img
                           src={product.imageUrl}
                           alt={product.imageAlt}
                           width={600}
                           height={600}
                           loading="lazy"
+                          onClick={() => onInspectProduct(product)}
                           style={{ filter: 'contrast(1.03) saturate(1.04)' }}
-                          className="aspect-square w-full rounded-xl object-cover transition-all duration-500 group-hover:-translate-y-2 group-hover:scale-[1.09]"
+                          className="aspect-square w-full cursor-pointer rounded-xl object-cover transition-all duration-500 group-hover:-translate-y-1.5 group-hover:scale-[1.06]"
                         />
 
-                        <div className="absolute top-3.5 right-3.5 left-3.5 flex flex-wrap items-start justify-between gap-2 transition-transform duration-300 group-hover:-translate-y-0.5">
+                        <div className="pointer-events-none absolute top-3.5 right-3.5 left-3.5 flex flex-wrap items-start justify-between gap-2 transition-transform duration-300 group-hover:-translate-y-0.5">
                           {product.inverterReady ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#101F19]/90 px-2.5 py-1 text-[11px] font-semibold text-[#63B995] ring-1 ring-[#63B995]/30 backdrop-blur-md">
-                              Inverter-Ready • {product.runningWatts}W
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#101F19]/92 px-2.5 py-1 text-[11px] font-semibold text-[#63B995] ring-1 ring-[#63B995]/35 backdrop-blur-md">
+                              <Gauge className="h-3 w-3" aria-hidden="true" />
+                              Inverter • {product.runningWatts}W
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[#241A10]/90 px-2.5 py-1 text-[11px] font-semibold text-[#E6BE7A] ring-1 ring-[#D4A373]/35 backdrop-blur-md">
-                              <Zap className="h-3 w-3" aria-hidden="true" />
-                              Grid / ≥{product.minInverterKva}kVA Gen
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#241A10]/92 px-2.5 py-1 text-[11px] font-semibold text-[#E6BE7A] ring-1 ring-[#D4A373]/35 backdrop-blur-md">
+                              <Gauge className="h-3 w-3" aria-hidden="true" />
+                              Grid / ≥{product.minInverterKva}kVA
                             </span>
                           )}
 
-                          <span className="rounded-full bg-[#100E0C]/85 px-2.5 py-1 text-[11px] font-medium text-[#F3ECE1] ring-1 ring-[#F3ECE1]/15 backdrop-blur-md">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#100E0C]/88 px-2.5 py-1 text-[11px] font-medium text-[#F3ECE1] ring-1 ring-[#F3ECE1]/15 backdrop-blur-md">
+                            <span
+                              aria-hidden="true"
+                              className="luma-filament-dot h-1.5 w-1.5 rounded-full bg-[#63B995]"
+                            />
                             {product.cityEtas[zone.id]}
                           </span>
                         </div>
@@ -478,20 +500,26 @@ export function CatalogSection({
                         <p className="mt-1 text-[12.5px] text-[#B8AA99]">{product.capacityLabel}</p>
                       </div>
 
-                      <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-2xl border border-[#F3ECE1]/10 bg-[#120F0D]/80 p-3 text-[11.5px] transition-colors duration-300 group-hover:border-[#D4A373]/30">
+                      <dl className="mt-4 grid grid-cols-3 gap-2 rounded-2xl border border-[#F3ECE1]/10 bg-[#0F0C0A]/85 p-3 text-[11px] transition-colors duration-300 group-hover:border-[#D4A373]/30">
                         <div>
-                          <span className="block text-[#9E8C78]">Min Inverter</span>
-                          <span className="font-semibold text-[#F3ECE1]">
-                            ≥ {product.minInverterKva} kVA ({product.voltageRange})
-                          </span>
+                          <dt className="text-[#9E8C78]">Running</dt>
+                          <dd className="tabular-nums mt-0.5 font-semibold text-[#F3ECE1]">
+                            {product.runningWatts}W
+                          </dd>
                         </div>
                         <div>
-                          <span className="block text-[#9E8C78]">Warranty</span>
-                          <span className="font-semibold text-[#F3ECE1]">
-                            {product.warrantyText}
-                          </span>
+                          <dt className="text-[#9E8C78]">Min Inverter</dt>
+                          <dd className="tabular-nums mt-0.5 font-semibold text-[#63B995]">
+                            ≥{product.minInverterKva} kVA
+                          </dd>
                         </div>
-                      </div>
+                        <div>
+                          <dt className="text-[#9E8C78]">Grid Input</dt>
+                          <dd className="tabular-nums mt-0.5 font-semibold text-[#E6BE7A]">
+                            {product.voltageRange}
+                          </dd>
+                        </div>
+                      </dl>
                     </div>
 
                     <div className="mt-5 border-t border-[#F3ECE1]/10 pt-4">
@@ -546,7 +574,7 @@ export function CatalogSection({
                           aria-label={`Inspect power specs for ${product.name}`}
                           className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-full border border-[#F3ECE1]/20 bg-[#120F0D] px-3.5 py-2 text-[12.5px] font-medium text-[#F3ECE1] transition-all hover:scale-105 hover:border-[#E6BE7A] hover:text-[#E6BE7A]"
                         >
-                          <Eye className="h-4 w-4" aria-hidden="true" />
+                          <Maximize2 className="h-4 w-4" aria-hidden="true" />
                           <span>Specs</span>
                         </button>
 
@@ -562,7 +590,7 @@ export function CatalogSection({
 
                         <button
                           type="button"
-                          onClick={() => toggleSaved(product.id)}
+                          onClick={() => handleToggleSave(product)}
                           aria-label={`Save ${product.name}`}
                           aria-pressed={savedIds.includes(product.id)}
                           className={`inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border transition-all hover:scale-110 ${
@@ -571,7 +599,7 @@ export function CatalogSection({
                               : 'border-[#F3ECE1]/20 bg-[#120F0D] text-[#C9B9A6] hover:border-[#E6BE7A]'
                           }`}
                         >
-                          <Heart
+                          <Bookmark
                             className={`h-4 w-4 ${savedIds.includes(product.id) ? 'fill-current' : ''}`}
                             aria-hidden="true"
                           />
@@ -672,6 +700,6 @@ export function CatalogSection({
           </div>
         </InteractiveCard3D>
       </m.section>
-    </main>
+    </div>
   );
 }
